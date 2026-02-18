@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>K-Weather 몰입형 실시간 날씨</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;900&display=swap');
+        
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Pretendard', sans-serif;
+            background: #000;
+        }
+
+        /* 메인 배경 레이어 */
+        #weather-bg {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            transition: background 2s ease-in-out;
+        }
+
+        /* 날씨 효과 레이어 (눈/비) */
+        #canvas-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* 안개/대기 효과 */
+        .atmosphere {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 3;
+            pointer-events: none;
+            opacity: 0.4;
+            transition: background 3s ease;
+        }
+
+        .container {
+            position: relative;
+            z-index: 10;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .glass-card {
+            background: rgba(0, 0, 0, 0.2);
+            backdrop-filter: blur(30px);
+            -webkit-backdrop-filter: blur(30px);
+            border-radius: 3.5rem;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 50px 100px -20px rgba(0, 0, 0, 0.6);
+            width: 100%;
+            max-width: 420px;
+            padding: 2.5rem;
+            text-align: center;
+            color: white;
+        }
+
+        /* 커스텀 셀렉트 스타일 */
+        .select-box {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='white'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 1rem center;
+            background-size: 1.2em;
+            transition: all 0.3s ease;
+        }
+
+        .select-box:focus {
+            background-color: rgba(255, 255, 255, 0.2);
+            outline: none;
+            border-color: rgba(255, 255, 255, 0.4);
+        }
+
+        .select-box option {
+            background-color: #1e293b;
+            color: white;
+        }
+
+        .weather-main-icon {
+            font-size: 7rem;
+            filter: drop-shadow(0 0 30px rgba(255,255,255,0.4));
+            animation: weather-float 5s ease-in-out infinite;
+        }
+
+        @keyframes weather-float {
+            0%, 100% { transform: translateY(0) rotate(0deg); }
+            50% { transform: translateY(-20px) rotate(5deg); }
+        }
+
+        .loading-bar {
+            width: 40px;
+            height: 40px;
+            border: 4px solid rgba(255,255,255,0.1);
+            border-top: 4px solid white;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        .metric-item {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 1.5rem;
+            padding: 1rem;
+            transition: transform 0.3s ease;
+        }
+
+        .metric-item:hover {
+            transform: translateY(-5px);
+            background: rgba(255, 255, 255, 0.1);
+        }
+    </style>
+</head>
+<body>
+    <div id="weather-bg"></div>
+    <div class="atmosphere" id="atmosphere-effect"></div>
+    <canvas id="canvas-overlay"></canvas>
+
+    <div class="container">
+        <div class="glass-card">
+            <!-- City Selection Section -->
+            <div class="mb-8 relative">
+                <select id="city-select" onchange="changeCity()" 
+                    class="w-full select-box text-white rounded-2xl px-5 py-3.5 text-sm font-semibold cursor-pointer">
+                    <optgroup label="주요 광역시">
+                        <option value="서울">서울특별시</option>
+                        <option value="부산">부산광역시</option>
+                        <option value="대구">대구광역시</option>
+                        <option value="인천">인천광역시</option>
+                        <option value="광주">광주광역시</option>
+                        <option value="대전">대전광역시</option>
+                        <option value="울산">울산광역시</option>
+                        <option value="세종">세종특별자치시</option>
+                    </optgroup>
+                    <optgroup label="경기도/강원도">
+                        <option value="의정부" selected>의정부시</option>
+                        <option value="수원">수원시</option>
+                        <option value="고양">고양시</option>
+                        <option value="춘천">춘천시</option>
+                        <option value="강릉">강릉시</option>
+                    </optgroup>
+                    <optgroup label="충청/전라/경상">
+                        <option value="청주">청주시</option>
+                        <option value="천안">천안시</option>
+                        <option value="전주">전주시</option>
+                        <option value="여수">여수시</option>
+                        <option value="창원">창원시</option>
+                        <option value="포항">포항시</option>
+                    </optgroup>
+                    <optgroup label="제주">
+                        <option value="제주">제주시</option>
+                        <option value="서귀포">서귀포시</option>
+                    </optgroup>
+                </select>
+            </div>
+
+            <!-- Content Area -->
+            <div id="weather-info" class="hidden">
+                <div class="mb-2">
+                    <h1 id="city-name-display" class="text-3xl font-black tracking-tight">의정부시</h1>
+                    <p id="time-display" class="text-[10px] font-bold opacity-40 tracking-[0.3em] uppercase mt-1">--:--:--</p>
+                </div>
+
+                <div class="flex flex-col items-center my-8">
+                    <div id="main-icon" class="weather-main-icon mb-6"></div>
+                    <div class="relative inline-block">
+                        <span id="temp-val" class="text-8xl font-black tracking-tighter">--</span>
+                        <span class="text-2xl font-light absolute -top-1 -right-7 opacity-70">°C</span>
+                    </div>
+                    <div id="weather-tag" class="mt-6 px-5 py-1.5 rounded-full text-xs font-black uppercase tracking-widest bg-white/10 border border-white/10">
+                        --
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="metric-item">
+                        <p class="text-[9px] font-black opacity-30 mb-1 uppercase">Humidity</p>
+                        <p id="hum-val" class="text-xl font-bold italic">--%</p>
+                    </div>
+                    <div class="metric-item">
+                        <p class="text-[9px] font-black opacity-30 mb-1 uppercase">Precipitation</p>
+                        <p id="rain-val" class="text-xl font-bold italic">--mm</p>
+                    </div>
+                    <div class="metric-item">
+                        <p class="text-[9px] font-black opacity-30 mb-1 uppercase">Wind Speed</p>
+                        <p id="wind-val" class="text-xl font-bold italic">--m/s</p>
+                    </div>
+                    <div class="metric-item">
+                        <p class="text-[9px] font-black opacity-30 mb-1 uppercase">Wind Direction</p>
+                        <p id="wind-dir" class="text-xl font-bold italic">--</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Loading Area -->
+            <div id="loader" class="py-20 flex flex-col items-center">
+                <div class="loading-bar mb-6"></div>
+                <p class="text-[10px] font-black opacity-30 uppercase tracking-widest">Connecting to SAT-Info...</p>
+            </div>
+
+            <!-- Error Area -->
+            <div id="error-box" class="hidden py-16">
+                <i class="fas fa-satellite-dish text-3xl mb-4 opacity-20"></i>
+                <p class="text-sm font-bold opacity-60">날씨 정보를 불러오지 못했습니다.</p>
+                <button onclick="fetchWeather()" class="mt-6 text-[10px] font-black underline uppercase tracking-widest">Retry</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_KEY = 'OaRLlfpKOXJH%2BFeghkAojoaSAQbb1bkFF9COvGfjixpiLkEYTHFLqIcBYqFb0HCrcX8H3A47X9QNiRpgcCXAOA%3D%3D';
+        
+        const cities = [
+            { name: "서울", nx: 60, ny: 127 }, { name: "부산", nx: 98, ny: 76 },
+            { name: "대구", nx: 89, ny: 90 }, { name: "인천", nx: 55, ny: 124 },
+            { name: "광주", nx: 58, ny: 74 }, { name: "대전", nx: 67, ny: 100 },
+            { name: "울산", nx: 102, ny: 84 }, { name: "세종", nx: 66, ny: 103 },
+            { name: "의정부", nx: 61, ny: 131 }, { name: "수원", nx: 60, ny: 121 },
+            { name: "고양", nx: 57, ny: 128 }, { name: "춘천", nx: 73, ny: 134 },
+            { name: "강릉", nx: 92, ny: 131 }, { name: "청주", nx: 69, ny: 107 },
+            { name: "천안", nx: 63, ny: 110 }, { name: "전주", nx: 63, ny: 89 },
+            { name: "여수", nx: 73, ny: 66 }, { name: "창원", nx: 91, ny: 77 },
+            { name: "포항", nx: 102, ny: 94 }, { name: "제주", nx: 52, ny: 38 },
+            { name: "서귀포", nx: 52, ny: 33 }
+        ];
+
+        let currentCity = cities.find(c => c.name === "의정부");
+        let weatherType = 'clear';
+        let particles = [];
+        const canvas = document.getElementById('canvas-overlay');
+        const ctx = canvas.getContext('2d');
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.onresize = resize;
+        resize();
+
+        function changeCity() {
+            const selectedName = document.getElementById('city-select').value;
+            const found = cities.find(c => c.name === selectedName);
+            if(found) {
+                currentCity = found;
+                document.getElementById('city-name-display').innerText = found.name + (found.name.length === 2 ? '시' : '');
+                fetchWeather();
+            }
+        }
+
+        async function fetchWeather() {
+            toggleState('loading');
+            const now = new Date();
+            let baseDate = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`;
+            let hours = now.getHours();
+            let mins = now.getMinutes();
+
+            if (mins < 40) {
+                hours--;
+                if (hours < 0) {
+                    const yesterday = new Date(now.setDate(now.getDate() - 1));
+                    baseDate = `${yesterday.getFullYear()}${String(yesterday.getMonth()+1).padStart(2,'0')}${String(yesterday.getDate()).padStart(2,'0')}`;
+                    hours = 23;
+                }
+            }
+            const baseTime = `${String(hours).padStart(2,'0')}00`;
+
+            try {
+                const url = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${API_KEY}&pageNo=1&numOfRows=10&dataType=JSON&base_date=${baseDate}&base_time=${baseTime}&nx=${currentCity.nx}&ny=${currentCity.ny}`;
+                const res = await fetch(url);
+                const data = await res.json();
+                const items = data.response.body.items.item;
+                const info = {};
+                items.forEach(i => info[i.category] = i.obsrValue);
+                
+                updateUI(info, now.getHours());
+                toggleState('content');
+            } catch (e) {
+                toggleState('error');
+            }
+        }
+
+        function updateUI(data, hour) {
+            document.getElementById('temp-val').innerText = Math.round(data.T1H);
+            document.getElementById('hum-val').innerText = data.REH + "%";
+            document.getElementById('rain-val').innerText = data.RN1 === '0' ? '0' : data.RN1;
+            document.getElementById('wind-val').innerText = data.WSD;
+            
+            const dirs = ['북', '북동', '동', '남동', '남', '남서', '서', '북서', '북'];
+            document.getElementById('wind-dir').innerText = dirs[Math.round(data.VEC / 45)] + '풍';
+
+            setEnvironment(parseInt(data.PTY), parseFloat(data.T1H), hour);
+        }
+
+        function setEnvironment(pty, temp, hour) {
+            const isNight = hour < 6 || hour >= 19;
+            const bg = document.getElementById('weather-bg');
+            const atmosphere = document.getElementById('atmosphere-effect');
+            const mainIcon = document.getElementById('main-icon');
+            const tag = document.getElementById('weather-tag');
+            
+            let color1, color2, icon, desc, pMode = 'clear';
+
+            if (pty === 0) { 
+                if (isNight) {
+                    color1 = "#020617"; color2 = "#1e1b4b";
+                    icon = '<i class="fas fa-moon text-indigo-200"></i>';
+                    desc = "Clear Night";
+                } else {
+                    if (temp > 28) {
+                        color1 = "#fb923c"; color2 = "#f43f5e";
+                        icon = '<i class="fas fa-sun text-yellow-200"></i>';
+                        desc = "Heatwave";
+                    } else {
+                        color1 = "#38bdf8"; color2 = "#2563eb";
+                        icon = '<i class="fas fa-cloud-sun text-white"></i>';
+                        desc = "Sunny Day";
+                    }
+                }
+            } else if ([1, 2, 4, 5, 6].includes(pty)) { 
+                color1 = "#334155"; color2 = "#0f172a";
+                icon = '<i class="fas fa-cloud-showers-heavy text-blue-200"></i>';
+                desc = "Rainy Storm";
+                pMode = 'rain';
+            } else { 
+                color1 = "#94a3b8"; color2 = "#f1f5f9";
+                icon = '<i class="fas fa-snowflake text-white"></i>';
+                desc = "Heavy Snow";
+                pMode = 'snow';
+            }
+
+            bg.style.background = `linear-gradient(to bottom, ${color1}, ${color2})`;
+            atmosphere.style.background = isNight ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.1)';
+            mainIcon.innerHTML = icon;
+            tag.innerText = desc;
+            
+            weatherType = pMode;
+            initParticles(pMode);
+        }
+
+        function initParticles(mode) {
+            particles = [];
+            const count = mode === 'rain' ? 150 : (mode === 'snow' ? 100 : 0);
+            for(let i=0; i<count; i++) {
+                particles.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    v: mode === 'rain' ? 15 + Math.random() * 10 : 1 + Math.random() * 2,
+                    l: mode === 'rain' ? 20 + Math.random() * 20 : Math.random() * 5 + 2,
+                    o: Math.random() * 0.5 + 0.2
+                });
+            }
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (weatherType !== 'clear') {
+                ctx.strokeStyle = weatherType === 'rain' ? 'rgba(174, 194, 224, 0.5)' : 'rgba(255, 255, 255, 0.8)';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                ctx.lineWidth = 1;
+
+                particles.forEach(p => {
+                    if (weatherType === 'rain') {
+                        ctx.beginPath();
+                        ctx.moveTo(p.x, p.y);
+                        ctx.lineTo(p.x, p.y + p.l);
+                        ctx.stroke();
+                    } else {
+                        ctx.beginPath();
+                        ctx.arc(p.x, p.y, p.l/2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    p.y += p.v;
+                    if(p.y > canvas.height) {
+                        p.y = -p.l;
+                        p.x = Math.random() * canvas.width;
+                    }
+                });
+            }
+            requestAnimationFrame(animate);
+        }
+
+        function toggleState(s) {
+            document.getElementById('loader').classList.add('hidden');
+            document.getElementById('weather-info').classList.add('hidden');
+            document.getElementById('error-box').classList.add('hidden');
+            if(s === 'loading') document.getElementById('loader').classList.remove('hidden');
+            else if(s === 'content') document.getElementById('weather-info').classList.remove('hidden');
+            else if(s === 'error') document.getElementById('error-box').classList.remove('hidden');
+        }
+
+        setInterval(() => {
+            const n = new Date();
+            document.getElementById('time-display').innerText = `${String(n.getHours()).padStart(2,'0')}:${String(n.getMinutes()).padStart(2,'0')}:${String(n.getSeconds()).padStart(2,'0')}`;
+        }, 1000);
+
+        window.onload = () => {
+            fetchWeather();
+            animate();
+        };
+    </script>
+</body>
+</html>
